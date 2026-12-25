@@ -1,0 +1,5 @@
+/* KEBATO TV: televizor uchun interfeys sozlamalari */
+html.kebato-idle, html.kebato-idle * { cursor: none !important; }
+html, body { user-select: none; -webkit-user-select: none; overscroll-behavior: none; }
+/* Pult bilan tanlangan element aniq ko'rinsin */
+:focus-visible { outline: 3px solid #38BDF8 !important; outline-offset: 2px; }

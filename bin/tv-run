@@ -1,0 +1,4 @@
+#!/bin/bash
+# Ilovani qulf ostida ishga tushiradi: ilova yopilguncha kebato-session
+# launcher'ni qayta ochmaydi.
+exec flock -o "${XDG_RUNTIME_DIR:-/tmp}/kebato-tv-app.lock" "$@"

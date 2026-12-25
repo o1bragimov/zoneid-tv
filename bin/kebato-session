@@ -1,0 +1,29 @@
+#!/bin/bash
+# ZoneID TV sessiyasi: launcher ilova ochganda yopiladi (CPU va RAM bo'shaydi),
+# ilova yopilgach qayta ochiladi.
+# Launcher: tv-launcher (standart). ~/.config/kebato-tv/launcher faylida "flex" yozilsa yoki
+# tv-launcher xato bersa, Flex Launcher ishlatiladi.
+B="$HOME/kebato-tv/bin"
+CONFIG="$HOME/.config/flex-launcher/config.ini"
+LOCK="${XDG_RUNTIME_DIR:-/tmp}/kebato-tv-app.lock"
+fails=0
+run_flex() { if [ -r "$CONFIG" ]; then flex-launcher -c "$CONFIG"; else flex-launcher; fi; }
+while :; do
+  start=$SECONDS
+  if [ "$(cat "$HOME/.config/kebato-tv/launcher" 2>/dev/null)" != flex ] && [ -x "$B/tv-launcher" ]; then
+    "$B/tv-launcher"; code=$?
+    [ "$code" -ne 0 ] && { run_flex; code=$?; }
+  else
+    run_flex; code=$?
+  fi
+  # tv-run qulfni olishiga ulgursin, keyin ilova yopilishini kutamiz.
+  sleep 0.5
+  flock "$LOCK" true
+  # Ketma-ket tez xatolarda cheksiz aylanmasdan terminal ochamiz.
+  if [ "$code" -ne 0 ] && [ $((SECONDS - start)) -lt 5 ]; then
+    fails=$((fails + 1))
+    [ "$fails" -ge 5 ] && exec xterm
+  else
+    fails=0
+  fi
+done

@@ -1,0 +1,9 @@
+#!/bin/bash
+# Yuklanish ekranini (Plymouth) bekor qiladi: eski initramfs va GRUB sozlamasi tiklanadi. ROOT kerak.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "sudo bilan ishga tushiring"; exit 1; }
+K=$(uname -r)
+[ -f /etc/default/grub.kebato-bak ] && cp -a /etc/default/grub.kebato-bak /etc/default/grub
+[ -f "/boot/initrd.img-$K.kebato-bak" ] && cp -a "/boot/initrd.img-$K.kebato-bak" "/boot/initrd.img-$K"
+update-grub
+echo "Tiklandi. Qayta yuklang. (Ixtiyoriy: sudo apt remove plymouth)"

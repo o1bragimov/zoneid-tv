@@ -1,0 +1,129 @@
+#!/bin/bash
+# KEBATO TV: sozlamalarni zaxiralash va tiklash.
+#   kebato-backup create [izoh]     yangi zaxira
+#   kebato-backup list              zaxiralar ro'yxati
+#   kebato-backup restore NOM       foydalanuvchi fayllarini tiklash
+#   kebato-backup prune [N]         faqat oxirgi N ta zaxirani qoldiradi (standart 15)
+#   kebato-backup export NOM        zaxirani ~/ ga .tar.gz qilib saqlaydi (USB uchun)
+# Tizim fayllari (/etc, /usr) ham nusxalanadi, lekin ularni tiklash uchun
+# sudo kerak: restore faqat farqlarni va kerakli buyruqni ko'rsatadi.
+# Parollar, Wi-Fi kalitlari va Chromium profili zaxiraga kirmaydi.
+set -euo pipefail
+
+BASE="${KEBATO_BACKUP_DIR:-$HOME/kebato-tv/backups}"
+
+# $HOME ga nisbatan
+USER_FILES=(
+  .xinitrc
+  .bash_profile
+  .profile
+  .config/openbox
+  .config/flex-launcher
+  kebato-tv/youtube-ext
+  .config/systemd/user
+  kebato-tv/bin
+  kebato-tv/design/make-assets.py
+  kebato-tv/design/plymouth
+  kebato-tv/pult-tugmalari.txt
+  .config/kebato-tv/display.conf
+  .config/kebato-tv/lang
+  .config/kebato-tv/cursor-size
+  .config/kebato-tv/location.json
+  .Xresources
+  .local/share/icons/hicolor/scalable/apps/kebato-tv.svg
+)
+SYSTEM_FILES=(
+  /etc/environment
+  /etc/default/grub
+  /etc/systemd/logind.conf
+  /etc/systemd/logind.conf.d
+  /etc/systemd/system/getty@tty1.service.d
+  /etc/chromium.d/default-flags
+  /etc/chromium.d/dev-shm
+  /etc/chromium.d/extensions
+  /etc/chromium.d/kebato-tv
+  /etc/chromium/master_preferences
+  /etc/X11/xorg.conf.d
+  /usr/share/flex-launcher/config.ini
+  /etc/iwd/main.conf
+  /etc/resolv.conf.head
+  /etc/plymouth/plymouthd.conf
+  /usr/share/plymouth/themes/kebato
+  /usr/lib/systemd/system-sleep/kebato-resume-guard
+)
+
+die() { echo "Xato: $*" >&2; exit 1; }
+
+create() {
+  local note="${1:-qolda}" dir f
+  [[ "$note" =~ ^[A-Za-z0-9_-]+$ ]] || die "izohda faqat harf, raqam, - va _ bo'lsin"
+  dir="$BASE/$(date +%Y%m%d-%H%M%S)-$note"
+  mkdir -p "$BASE"
+  mkdir "$dir" "$dir/home" "$dir/system"
+  : > "$dir/absent"
+  for f in "${USER_FILES[@]}"; do
+    if [ -e "$HOME/$f" ]; then
+      (cd "$HOME" && cp -a --parents -- "$f" "$dir/home/")
+    else
+      echo "$f" >> "$dir/absent"
+    fi
+  done
+  for f in "${SYSTEM_FILES[@]}"; do
+    [ -r "$f" ] && cp -a --parents -- "$f" "$dir/system/"
+  done
+  (cd "$dir" && find home system -type f -print0 | sort -z | xargs -0r sha256sum > SHA256SUMS)
+  touch "$dir/complete"
+  echo "$dir"
+}
+
+restore() {
+  local name="${1:-}" dir f
+  [ -n "$name" ] && [[ "$name" != */* ]] || die "zaxira nomini bering (kebato-backup list)"
+  dir="$BASE/$name"
+  [ -e "$dir/complete" ] || die "zaxira topilmadi yoki to'liq emas: $name"
+  (cd "$dir" && sha256sum --quiet -c SHA256SUMS) || die "zaxira buzilgan, hech narsa o'zgartirilmadi"
+  echo "Joriy holat avval saqlandi: $(create tiklashdan-oldin)"
+  for f in "${USER_FILES[@]}"; do
+    if [ -e "$dir/home/$f" ]; then
+      rm -rf -- "${HOME:?}/$f"
+      (cd "$dir/home" && cp -a --parents -- "$f" "$HOME/")
+    elif grep -qxF -- "$f" "$dir/absent"; then
+      rm -rf -- "${HOME:?}/$f"
+    fi
+  done
+  echo "Foydalanuvchi fayllari tiklandi: $name"
+  while IFS= read -r -d '' f; do
+    f="${f#"$dir/system"}"
+    cmp -s "$dir/system$f" "$f" || echo "Tizim fayli farq qiladi. Tiklash: sudo cp -a '$dir/system$f' '$f'"
+  done < <(find "$dir/system" -type f -print0)
+}
+
+prune() {
+  local keep="${1:-15}" d n=0
+  [[ "$keep" =~ ^[0-9]+$ ]] && [ "$keep" -ge 3 ] || die "N kamida 3 bo'lsin"
+  for d in $(ls -1 "$BASE" | sort -r); do
+    [ -e "$BASE/$d/complete" ] || continue
+    n=$((n + 1))
+    if [ "$n" -gt "$keep" ]; then rm -rf -- "${BASE:?}/$d"; echo "o'chirildi: $d"; fi
+  done
+  echo "Qoldi: $(ls -1 "$BASE" | wc -l)"
+}
+
+export_bk() {
+  local name="${1:-}"
+  [ -n "$name" ] && [[ "$name" != */* ]] && [ -e "$BASE/$name/complete" ] || die "zaxira topilmadi (kebato-backup list)"
+  tar czf "$HOME/kebato-zaxira-$name.tar.gz" -C "$BASE" "$name" && echo "$HOME/kebato-zaxira-$name.tar.gz"
+}
+
+# Skript o'zini almashtirishi mumkin, shuning uchun bitta blokda tugaydi.
+{
+  case "${1:-}" in
+    create)  create "${2:-}" ;;
+    list)    for d in "$BASE"/*/; do [ -e "$d/complete" ] && basename "$d"; done; true ;;
+    restore) restore "${2:-}" ;;
+    prune)   prune "${2:-}" ;;
+    export)  export_bk "${2:-}" ;;
+    *)       sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 1 ;;
+  esac
+  exit
+}

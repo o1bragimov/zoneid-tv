@@ -1,0 +1,15 @@
+G10S pult: aniqlangan tugmalar (tv-keytest, 2026-12-16 04:33)
+SICHQONCHA  kod=1    tugma1  x3
+TUGMA       kod=22   BackSpace  x1
+TUGMA       kod=36   Return  x3
+TUGMA       kod=64   Alt_L  x2
+TUGMA       kod=111  Up  x3
+TUGMA       kod=112  Page_Up  x2
+TUGMA       kod=113  Left  x2
+TUGMA       kod=114  Right  x2
+TUGMA       kod=116  Down  x2
+TUGMA       kod=117  Page_Down  x2
+TUGMA       kod=124  PowerOff  x1
+TUGMA       kod=151  WakeUp  x1
+TUGMA       kod=166  Back  x2
+TUGMA       kod=172  AudioPlay  x1

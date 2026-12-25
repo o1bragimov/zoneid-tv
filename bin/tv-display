@@ -1,0 +1,75 @@
+#!/bin/bash
+# HDMI/DP ulansa: tasvir va ovoz shunga o'tadi, noutbuk ekrani o'chadi. Uzilsa: qaytadi.
+#   tv-display apply   bir marta qo'llash
+#   tv-display watch   RandR hodisalari va har 10 soniyada tekshirib turish (fonda)
+# Sozlama (ixtiyoriy): ~/.config/kebato-tv/display.conf  ->  MODE=1280x720
+# Sinov: FAKE_XRANDR=fayl DRY=1 tv-display apply
+INT=eDP-1
+MODE=1920x1080
+CONF="$HOME/.config/kebato-tv/display.conf"
+[ -r "$CONF" ] && . "$CONF"
+
+q()   { if [ -n "${FAKE_XRANDR:-}" ]; then cat "$FAKE_XRANDR"; else xrandr --query; fi; }
+run() { if [ -n "${DRY:-}" ]; then echo "+ $*"; else "$@"; fi; }
+
+ext_output() { q | awk '/^(HDMI|DP)-[0-9]+ connected/{print $1; exit}'; }
+
+card_id() { pw-dump 2>/dev/null | python3 -c "
+import json,sys
+for o in json.load(sys.stdin):
+    p=o.get('info',{}).get('props',{})
+    if o.get('type')=='PipeWire:Interface:Device' and str(p.get('device.name','')).startswith('alsa_card.pci'):
+        print(o['id']); break"; }
+
+profile_index() { # $1 = profil nomi
+  pw-dump 2>/dev/null | python3 -c "
+import json,sys
+want=sys.argv[1]
+for o in json.load(sys.stdin):
+    p=o.get('info',{}).get('props',{})
+    if o.get('type')=='PipeWire:Interface:Device' and str(p.get('device.name','')).startswith('alsa_card.pci'):
+        for e in o['info']['params'].get('EnumProfile',[]):
+            if e.get('name')==want and e.get('available')!='no': print(e['index']); sys.exit()" "$1"; }
+
+sink_id() { # $1 = regex
+  wpctl status | sed -n '/Sinks:/,/Sources:/p' | sed 's/\x1b\[[0-9;]*m//g' | grep -iE "$1" | grep -oE '[0-9]+\.' | head -1 | tr -d .; }
+
+audio() { # hdmi|analog
+  [ -n "${DRY:-}" ] && { echo "+ ovoz: $1"; return; }
+  local card idx sink
+  card=$(card_id); [ -n "$card" ] || return
+  if [ "$1" = hdmi ]; then idx=$(profile_index output:hdmi-stereo+input:analog-stereo); pat='HDMI|Digital'
+  else idx=$(profile_index output:analog-stereo+input:analog-stereo); pat='Analog|Аналог'; fi
+  [ -n "$idx" ] && wpctl set-profile "$card" "$idx"
+  sleep 1
+  sink=$(sink_id "$pat")
+  [ -n "$sink" ] && { wpctl set-default "$sink"; wpctl set-mute "$sink" 0; }
+}
+
+apply() {
+  local ext mode
+  ext=$(ext_output)
+  if [ -n "$ext" ]; then
+    mode="$MODE"; q | awk -v o="$ext" '$1==o{f=1;next} /^[A-Za-z]/{f=0} f' | grep -qE "^ +$MODE" || mode=""
+    if [ -n "$mode" ]; then run xrandr --output "$ext" --mode "$mode" --primary --output "$INT" --off
+    else run xrandr --output "$ext" --auto --primary --output "$INT" --off; fi
+    audio hdmi
+  else
+    run xrandr --output "$INT" --auto --primary
+    for o in $(q | awk '/^(HDMI|DP)-[0-9]+ disconnected/{print $1}'); do run xrandr --output "$o" --off; done
+    audio analog
+  fi
+  [ -n "${DRY:-}" ] || "$HOME/kebato-tv/bin/tv-keyboard" off 2>/dev/null || true
+}
+
+case "${1:-apply}" in
+  apply) apply ;;
+  watch)
+    last="$(ext_output)"; apply
+    while :; do
+      read -r -t 10 _ ; sleep 1
+      now="$(ext_output)"
+      [ "$now" != "$last" ] && { last="$now"; apply; }
+    done < <(xev -root -event randr 2>/dev/null) ;;
+  *) echo "tv-display apply|watch"; exit 1 ;;
+esac

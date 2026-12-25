@@ -1,0 +1,12 @@
+#!/bin/bash
+# Pult tugmalari nomini ko'rsatadi. Faqat ochilgan kichik oynaga bosilganlar
+# o'qiladi. Natija: ~/kebato-tv/pult-tugmalari.txt. Tugatish: oynani yoping.
+OUT="$HOME/kebato-tv/pult-tugmalari.txt"
+echo "Ochilgan oq oyna ustida pult tugmalarini birma-bir bosing. Tugatish: Alt+F4."
+xev -event keyboard -event button | stdbuf -oL awk '
+  /^KeyPress/    {t="TUGMA"}
+  /^ButtonPress/ {t="SICHQONCHA"}
+  /^(KeyRelease|ButtonRelease)/ {t=""}
+  t=="TUGMA" && /keysym/ {match($0,/keycode [0-9]+/); k=substr($0,RSTART,RLENGTH); match($0,/keysym [^)]*/); print t, k, substr($0,RSTART,RLENGTH); t=""}
+  t=="SICHQONCHA" && /button/ {match($0,/button [0-9]+/); print t, substr($0,RSTART,RLENGTH); t=""}
+' | tee "$OUT"

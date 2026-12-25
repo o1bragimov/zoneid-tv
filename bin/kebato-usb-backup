@@ -1,0 +1,74 @@
+#!/bin/bash
+# ZoneID TV: flesh-diskka to'liq zaxira (sozlamalar, skriptlar, dizayn, hisobot, paketlar ro'yxati).
+#   sudo kebato-usb-backup           flesh-disk topadi, ulaydi, nusxalaydi, tekshiradi, uzadi
+#   sudo kebato-usb-backup --dry     faqat nima qilinishini ko'rsatadi
+# Sinov uchun: KEBATO_USB_TARGET=/papka  (ulashni o'tkazib yuboradi)
+# Kirmaydi: Wi-Fi kalitlari (/var/lib/iwd), brauzer profillari/cookie, parollar, ~/.claude, ~/.ssh.
+# Bu butun diskning nusxasi emas, balki tizimni QAYTA TIKLASH uchun yetarli zaxira.
+set -uo pipefail
+[ "$(id -u)" = 0 ] || { echo "sudo bilan ishga tushiring: sudo $0"; exit 1; }
+USERN="${SUDO_USER:-kebato}"; UH=$(getent passwd "$USERN" | cut -d: -f6); UID_=$(id -u "$USERN"); GID_=$(id -g "$USERN")
+DRY=0; [ "${1:-}" = "--dry" ] && DRY=1
+STAMP=$(date +%Y%m%d-%H%M); MNT=/mnt/kebato-usb; MOUNTED=0
+say() { echo "[usb-zaxira] $*"; }
+
+find_usb() { # eng katta USB/olinadigan bo'lim: "NAME FSTYPE SIZE"
+  lsblk -brno NAME,TYPE,RM,TRAN,FSTYPE,SIZE,MOUNTPOINT 2>/dev/null | awk '
+    $2=="part" || $2=="disk" { if (($3==1 || $4=="usb") && $5!="" && $1 !~ /^sr/ && $1 !~ /^mmcblk0/ ) print $1, $5, $6, $7 }' | sort -k3 -n -r | head -1
+}
+
+TARGET="${KEBATO_USB_TARGET:-}"
+if [ -z "$TARGET" ]; then
+  read -r DEV FS SIZE MP <<<"$(find_usb)"
+  [ -n "${DEV:-}" ] || { say "Flesh-disk TOPILMADI. Uni ulab, 5 soniya kuting va qayta ishga tushiring."; exit 2; }
+  say "Topildi: /dev/$DEV ($FS, $((SIZE/1024/1024)) MB)"
+  [ "$DRY" = 1 ] && { say "(sinov rejimi: ulanmaydi, nusxalamaydi)"; exit 0; }
+  if [ -n "${MP:-}" ] && [ "$MP" != "-" ]; then TARGET="$MP"; else
+    mkdir -p "$MNT"
+    case "$FS" in vfat|exfat|ntfs) OPT="-o uid=$UID_,gid=$GID_,umask=022";; *) OPT="";; esac
+    mount $OPT "/dev/$DEV" "$MNT" 2>/tmp/kebato-mount.err || { say "Ulab bo'lmadi: $(cat /tmp/kebato-mount.err)"; exit 3; }
+    MOUNTED=1; TARGET="$MNT"
+  fi
+fi
+trap '[ "$MOUNTED" = 1 ] && { sync; umount "$MNT" 2>/dev/null; }' EXIT
+
+DEST="$TARGET/ZoneID-TV-zaxira/$STAMP"; mkdir -p "$DEST" || { say "Yozib bo'lmadi: $DEST"; exit 4; }
+WORK=$(mktemp -d); trap 'rm -rf "$WORK"; [ "$MOUNTED" = 1 ] && { sync; umount "$MNT" 2>/dev/null; }' EXIT
+
+say "1/5 Sozlamalar zaxirasi yaratilmoqda…"
+BK=$(sudo -u "$USERN" "$UH/kebato-tv/bin/kebato-backup" create usb-flesh) || { say "kebato-backup xato"; exit 5; }
+sudo -u "$USERN" "$UH/kebato-tv/bin/kebato-backup" export "$(basename "$BK")" >/dev/null
+mv "$UH/kebato-zaxira-$(basename "$BK").tar.gz" "$DEST/sozlamalar-$(basename "$BK").tar.gz"
+
+say "2/5 Loyiha fayllari (skriptlar, dizayn, kengaytma, hisobot)…"
+mkdir -p "$DEST/loyiha"
+tar -C "$UH" --exclude='kebato-tv/backups' --exclude='*.pyc' --exclude='__pycache__' -cf - kebato-tv | tar -C "$DEST/loyiha" -xf -
+[ -d "$UH/.config/kebato-tv" ] && tar -C "$UH/.config" --exclude='youtube-profile' --exclude='browser-profile' -cf - kebato-tv | tar -C "$DEST/loyiha" -xf -
+
+say "3/5 Paketlar va tizim ma'lumotlari…"
+dpkg --get-selections > "$DEST/paketlar-hammasi.txt"; apt-mark showmanual > "$DEST/paketlar-qolda-ornatilgan.txt"
+{ echo "ZoneID TV zaxirasi, $(date '+%F %T')"; uname -a; . /etc/os-release; echo "$PRETTY_NAME"; lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT 2>/dev/null; } > "$DEST/tizim-malumoti.txt"
+
+say "4/5 O'qish uchun yo'riqnoma…"
+cat > "$DEST/README.txt" <<'EOT'
+ZoneID TV - zaxira
+==================
+sozlamalar-*.tar.gz   kebato-backup zaxirasi (home/ = foydalanuvchi fayllari, system/ = /etc va /usr fayllari)
+loyiha/               ~/kebato-tv (skriptlar, dizayn, kengaytma, hisobot) va ~/.config/kebato-tv
+paketlar-*.txt        o'rnatilgan paketlar ro'yxati
+
+Qayta tiklash (yangi Debian 13 ga):
+ 1. Paketlar:  sudo apt install $(cat paketlar-qolda-ornatilgan.txt)   (kerakli paketlar: openbox xorg chromium iwd onboard plymouth ...)
+ 2. loyiha/kebato-tv ni ~/ ga, loyiha/kebato-tv (config) ni ~/.config/ ga nusxalang.
+ 3. sozlamalar-*.tar.gz ni oching: home/ ichidagi fayllarni ~/ ga, system/ ichidagilarni sudo cp -a bilan / ga qo'ying.
+ 4. Wi-Fi parolini qayta kiriting (zaxirada yo'q), YouTube akkauntiga qayta kiring.
+Maxfiy ma'lumotlar (parollar, Wi-Fi kalitlari, brauzer cookie) ATAYLAB zaxirada YO'Q.
+EOT
+(cd "$DEST" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+chown -R "$UID_:$GID_" "$TARGET/ZoneID-TV-zaxira" 2>/dev/null || true
+
+say "5/5 Tekshirish va uzish…"
+(cd "$DEST" && sha256sum --quiet -c SHA256SUMS) && say "Butunlik: OK ($(find "$DEST" -type f | wc -l) fayl, $(du -sh "$DEST" | cut -f1))" || { say "XATO: nusxa buzilgan"; exit 6; }
+sync
+[ "$MOUNTED" = 1 ] && { umount "$MNT" && MOUNTED=0 && say "Flesh-diskni xavfsiz olishingiz mumkin."; }
+say "Tayyor: $DEST"

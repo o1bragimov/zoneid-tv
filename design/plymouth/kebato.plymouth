@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=ZoneID TV
+Description=ZoneID TV yuklanish ekrani
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/kebato
+ScriptFile=/usr/share/plymouth/themes/kebato/kebato.script

@@ -1,0 +1,9 @@
+#!/bin/bash
+# tv-volume up|down|mute : asosiy ovoz chiqishini boshqaradi (100% dan oshmaydi)
+S=@DEFAULT_AUDIO_SINK@
+case "${1:-}" in
+  up)   wpctl set-mute $S 0; wpctl set-volume -l 1.0 $S 5%+ ;;
+  down) wpctl set-volume $S 5%- ;;
+  mute) wpctl set-mute $S toggle ;;
+  *)    echo "tv-volume up|down|mute" >&2; exit 1 ;;
+esac

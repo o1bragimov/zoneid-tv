@@ -1,0 +1,17 @@
+#!/bin/bash
+# Oddiy brauzer (ramkasiz ilova rejimida): tv-browser [MANZIL]. Standart: YouTube.
+# Kengaytma: H.264 filtri (YouTube), kursorni yashirish va yozuv maydonida virtual klaviatura.
+LG=$(cat "$HOME/.config/kebato-tv/lang" 2>/dev/null)
+case "$LG" in
+  uz) CL=uz;    AL=uz,ru,en;  HL=uz; GL=UZ ;;
+  en) CL=en-US; AL=en-US,en;  HL=en; GL=US ;;
+  *)  CL=ru;    AL=ru-RU,ru;  HL=ru; GL=RU ;;
+esac
+URL="${1:-https://www.youtube.com/?hl=$HL}"
+exec chromium \
+  --lang=$CL --accept-lang=$AL \
+  --no-first-run --no-default-browser-check \
+  --disable-features=Translate \
+  --autoplay-policy=no-user-gesture-required \
+  --load-extension="$HOME/kebato-tv/youtube-ext" \
+  --app="$URL"

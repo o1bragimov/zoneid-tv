@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "ZoneID TV: H.264",
+  "description": "YouTube'ga faqat GPU dekodlay oladigan H.264 (60 FPS'siz) formatlarni ko'rsatadi va TV interfeysini sozlaydi.",
+  "version": "1.2",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.youtube.com/*"
+      ],
+      "js": [
+        "codec.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "ui.js"
+      ],
+      "css": [
+        "ui.css"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

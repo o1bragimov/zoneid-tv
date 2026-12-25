@@ -1,0 +1,17 @@
+#!/bin/bash
+# Chromium oynasi sarlavhasida ⌨ belgisi paydo bo'lsa (yozuv maydoni fokusda)
+# klaviaturani ochadi, yo'qolsa yopadi. Hodisaga asoslangan: CPU deyarli sarflamaydi.
+KB="$HOME/kebato-tv/bin/tv-keyboard"
+spy() {
+  xprop -id "$1" -spy _NET_WM_NAME 2>/dev/null | while read -r line; do
+    case "$line" in *⌨*) "$KB" on & ;; *) "$KB" off ;; esac
+  done
+  "$KB" off
+}
+xprop -root -spy _NET_CLIENT_LIST 2>/dev/null | while read -r _; do
+  for w in $(xprop -root _NET_CLIENT_LIST | sed 's/.*# //; s/,//g'); do
+    xprop -id "$w" WM_CLASS 2>/dev/null | grep -q '"Chromium"' || continue
+    pgrep -f "xprop -id $w -spy" >/dev/null && continue
+    spy "$w" &
+  done
+done

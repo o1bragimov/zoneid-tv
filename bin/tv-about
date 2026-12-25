@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""ZoneID TV: "Haqida" oynasi. ◀ ▶ = til (UZ/RU/EN), ▲ ▼ = aylantirish, OK/Назад/Menu = yopish.
+Tanlangan til ~/.config/kebato-tv/lang faylida saqlanadi."""
+import os
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk, GdkPixbuf
+
+CONF = os.path.expanduser("~/.config/kebato-tv/lang")
+LANGS = ["uz", "ru", "en"]
+VERSION = "1.0"
+
+T = {
+ "uz": {
+  "tag": "Eski noutbukni to'laqonli Smart TV ga aylantiradigan yengil va tezkor tizim.",
+  "ver": f"Versiya {VERSION} · Debian 13",
+  "feat_h": "Imkoniyatlar",
+  "feat": ["YouTube TV: televizor interfeysi, 720p, apparat tezlashtirish (H.264)",
+           "Kino: uzmovi.com bir tugma bilan",
+           "Wi-Fi va Bluetooth: to'liq pult bilan boshqariladigan menyu",
+           "HDMI: ulansa tasvir va ovoz avtomatik o'tadi",
+           "Uyqu rejimi: pultdagi Power bir marta uxlatadi, qayta bosish uyg'otadi",
+           "Virtual klaviatura yozuv maydonida o'zi ochiladi"],
+  "tech_h": "Texnologiyalar",
+  "tech": "Debian 13 · Xorg · Openbox · Flex Launcher · Chromium · PipeWire · iwd",
+  "lab_h": "ZONEID — Digital Projects Lab",
+  "lab": "Sun'iy intellekt, axborot tizimlari, IoT va avtomatlashtirish yo'nalishidagi loyihalarni birlashtiruvchi muhandislik laboratoriyasi.",
+  "au_h": "Muallif",
+  "au_role": "Intellektual tizimlar muhandisi · Full-Stack / Backend",
+  "au_loc": "Xorazm, O'zbekiston",
+  "hint": "◀ ▶ til   ▲ ▼ aylantirish   OK — yopish"},
+ "ru": {
+  "tag": "Лёгкая и быстрая система, превращающая старый ноутбук в полноценный Smart TV.",
+  "ver": f"Версия {VERSION} · Debian 13",
+  "feat_h": "Возможности",
+  "feat": ["YouTube TV: интерфейс для телевизора, 720p, аппаратное ускорение (H.264)",
+           "Кино: uzmovi.com одной кнопкой",
+           "Wi-Fi и Bluetooth: меню, полностью управляемое пультом",
+           "HDMI: при подключении изображение и звук переключаются сами",
+           "Режим сна: кнопка Power на пульте усыпляет, повторное нажатие будит",
+           "Виртуальная клавиатура сама открывается в поле ввода"],
+  "tech_h": "Технологии",
+  "tech": "Debian 13 · Xorg · Openbox · Flex Launcher · Chromium · PipeWire · iwd",
+  "lab_h": "ZONEID — Digital Projects Lab",
+  "lab": "Инженерная лаборатория, объединяющая проекты в области искусственного интеллекта, информационных систем, IoT и автоматизации.",
+  "au_h": "Автор",
+  "au_role": "Инженер интеллектуальных систем · Full-Stack / Backend",
+  "au_loc": "Хорезм, Узбекистан",
+  "hint": "◀ ▶ язык   ▲ ▼ прокрутка   OK — закрыть"},
+ "en": {
+  "tag": "A light, fast system that turns an old laptop into a full-featured Smart TV.",
+  "ver": f"Version {VERSION} · Debian 13",
+  "feat_h": "Features",
+  "feat": ["YouTube TV: TV interface, 720p, hardware acceleration (H.264)",
+           "Movies: uzmovi.com in one button",
+           "Wi-Fi and Bluetooth: menus fully controlled by the remote",
+           "HDMI: video and audio switch automatically when connected",
+           "Standby: the remote's Power button sleeps, pressing it again wakes",
+           "On-screen keyboard opens by itself in text fields"],
+  "tech_h": "Technology",
+  "tech": "Debian 13 · Xorg · Openbox · Flex Launcher · Chromium · PipeWire · iwd",
+  "lab_h": "ZONEID — Digital Projects Lab",
+  "lab": "An engineering lab bringing together projects in artificial intelligence, information systems, IoT and automation.",
+  "au_h": "Author",
+  "au_role": "Intelligent Systems Engineer · Full-Stack / Backend",
+  "au_loc": "Khorezm, Uzbekistan",
+  "hint": "◀ ▶ language   ▲ ▼ scroll   OK — close"},
+}
+CSS = b"""
+window { background: #101827; }
+label { color: #fff; font-size: 19px; }
+#title { font-size: 40px; font-weight: bold; }
+#tag { color: #D1D5DB; font-size: 21px; }
+#dim { color: #9CA3AF; font-size: 17px; }
+#h { color: #38BDF8; font-size: 22px; font-weight: bold; }
+#link { color: #38BDF8; font-size: 26px; font-weight: bold; }
+#chip { color: #9CA3AF; font-size: 24px; padding: 4px 16px; border-radius: 12px; }
+#chip_on { color: #101827; background: #38BDF8; font-size: 24px; font-weight: bold; padding: 4px 16px; border-radius: 12px; }
+scrolledwindow, viewport { background: transparent; }
+"""
+
+
+def load_lang():
+    try:
+        v = open(CONF).read().strip()
+        return v if v in LANGS else "uz"
+    except OSError:
+        return "uz"
+
+
+class W(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="ZoneID TV")
+        self.lang = load_lang()
+        self.set_default_size(1240, min(Gdk.Screen.get_default().get_height() - 40, 830)); self.set_position(Gtk.WindowPosition.CENTER); self.set_decorated(False)
+        p = Gtk.CssProvider(); p.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), p, 800)
+        outer = Gtk.Box(spacing=34); outer.set_border_width(30); self.add(outer)
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18); outer.pack_start(left, False, False, 0)
+        logo = os.path.expanduser("~/kebato-tv/design/out/kebato-tv-logo-512.png")
+        if os.path.exists(logo):
+            left.pack_start(Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(logo, 190, 190)), False, False, 0)
+        self.chips = {}
+        chip_row = Gtk.Box(spacing=6); left.pack_start(chip_row, False, False, 0)
+        for code in LANGS:
+            l = Gtk.Label(label=code.upper()); self.chips[code] = l; chip_row.pack_start(l, False, False, 0)
+        self.hint = Gtk.Label(label="", xalign=0); self.hint.set_name("dim"); self.hint.set_line_wrap(True); self.hint.set_max_width_chars=22
+        left.pack_end(self.hint, False, False, 0)
+        self.sw = Gtk.ScrolledWindow(); self.sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        outer.pack_start(self.sw, True, True, 0)
+        self.col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4); self.sw.add(self.col)
+        self.photo = os.path.expanduser("~/kebato-tv/design/out/author-circle.png")
+        self.connect("key-press-event", self.on_key); self.connect("destroy", Gtk.main_quit)
+        self.build()
+
+    def lab(self, text, name=None, wrap=True):
+        l = Gtk.Label(label=text, xalign=0); l.set_line_wrap(wrap)
+        if name: l.set_name(name)
+        return l
+
+    def build(self):
+        t = T[self.lang]
+        for c in self.col.get_children(): self.col.remove(c)
+        for code, l in self.chips.items(): l.set_name("chip_on" if code == self.lang else "chip")
+        self.hint.set_text(t["hint"])
+        add = lambda w, pad=0: self.col.pack_start(w, False, False, pad)
+        add(self.lab("ZoneID TV", "title", False)); add(self.lab(t["tag"], "tag")); add(self.lab(t["ver"], "dim"))
+        add(self.lab(t["feat_h"], "h"), 8)
+        for f in t["feat"]: add(self.lab("•  " + f))
+        add(self.lab(t["tech_h"], "h"), 8); add(self.lab(t["tech"], "dim"))
+        add(self.lab(t["lab_h"], "h"), 8); add(self.lab(t["lab"]))
+        add(self.lab(t["au_h"], "h"), 8)
+        row = Gtk.Box(spacing=20)
+        if os.path.exists(self.photo):
+            row.pack_start(Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(self.photo, 96, 96)), False, False, 0)
+        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4); row.pack_start(info, True, True, 0)
+        info.pack_start(self.lab("Otabek Ibragimov", None, False), False, False, 0)
+        info.pack_start(self.lab(t["au_role"], "dim"), False, False, 0)
+        info.pack_start(self.lab(t["au_loc"], "dim"), False, False, 0)
+        add(row); add(self.lab("zoneid.uz", "link", False), 10)
+        self.col.show_all(); self.sw.get_vadjustment().set_value(0)
+
+    def on_key(self, w, e):
+        k = Gdk.keyval_name(e.keyval); a = self.sw.get_vadjustment()
+        if k in ("Left", "Right"):
+            i = (LANGS.index(self.lang) + (1 if k == "Right" else -1)) % len(LANGS)
+            self.lang = LANGS[i]
+            try:
+                os.makedirs(os.path.dirname(CONF), exist_ok=True); open(CONF, "w").write(self.lang)
+            except OSError:
+                pass
+            self.build()
+        elif k == "Down": a.set_value(min(a.get_value() + 90, a.get_upper() - a.get_page_size()))
+        elif k == "Up": a.set_value(max(a.get_value() - 90, 0))
+        elif k in ("Return", "KP_Enter", "Escape", "BackSpace", "XF86Back", "Menu"): Gtk.main_quit()
+        return True
+
+
+W().show_all(); Gtk.main()

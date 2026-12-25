@@ -1,0 +1,1 @@
+Qaytarish: sudo systemctl enable --now avahi-daemon.socket anacron.timer man-db.timer e2scrub_all.timer e2scrub_reap.service

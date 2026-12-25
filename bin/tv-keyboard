@@ -1,0 +1,15 @@
+#!/bin/bash
+# Virtual klaviatura: tv-keyboard [on|off|toggle]  (standart: toggle)
+# Rus/lotin: klaviaturadagi "Til" tugmasi yoki Alt+Shift.
+PAT='^/usr/bin/python3 /usr/bin/onboard'
+running() { pgrep -f "$PAT" >/dev/null; }
+case "${1:-toggle}" in
+  on)  running && exit 0 ;;
+  off) pkill -f "$PAT"; exit 0 ;;
+  *)   if running; then pkill -f "$PAT"; exit 0; fi ;;
+esac
+# O'lcham va joy ekranga nisbatan (noutbuk 1366x768 ham, televizor 1920x1080 ham)
+read -r W H < <(xrandr --query | awk '/ connected/ && /[0-9]+x[0-9]+\+/{match($0,/[0-9]+x[0-9]+\+/); split(substr($0,RSTART,RLENGTH-1),a,"x"); print a[1],a[2]; exit}')
+W=${W:-1366}; H=${H:-768}
+KW=$((W*88/100)); KH=$((H*44/100))
+exec onboard -l Compact -t DarkRoom -s ${KW}x${KH} -x $(((W-KW)/2)) -y $((H-KH-10))

@@ -1,0 +1,24 @@
+# KEBATO TV: fon rasmi ekranga moslanadi, pastda ingichka yuklanish chizig'i.
+Window.SetBackgroundTopColor(0.063, 0.094, 0.153);
+Window.SetBackgroundBottomColor(0.063, 0.094, 0.153);
+
+sw = Window.GetWidth();
+sh = Window.GetHeight();
+
+splash = Image("splash.png");
+splash_sprite = Sprite(splash.Scale(sw, sh));
+splash_sprite.SetPosition(0, 0, -10);
+
+bar = Image("bar.png");
+bar_max = Math.Int(sw * 0.3);
+bar_x = Math.Int((sw - bar_max) / 2);
+bar_y = Math.Int(sh * 0.82);
+bar_sprite = Sprite(bar.Scale(1, 6));
+bar_sprite.SetPosition(bar_x, bar_y, 10);
+
+fun progress_cb(duration, progress) {
+    w = Math.Int(bar_max * progress);
+    if (w < 1) w = 1;
+    bar_sprite.SetImage(bar.Scale(w, 6));
+}
+Plymouth.SetBootProgressFunction(progress_cb);

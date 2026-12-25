@@ -1,0 +1,15 @@
+#!/bin/bash
+# "Bosh sahifa": ochiq ilovani yopadi, launcher (kebato-session) qayta ochadi.
+#   tv-home          ilovalarni yopadi
+#   tv-home --dry    nima yopilishini ko'rsatadi (hech narsa yopilmaydi)
+PATTERNS=(
+  '^/usr/lib/chromium/chromium'
+  '^pavucontrol'
+  'bin/tv-(wifi|bluetooth|sound|about|settings|browser)'
+  '^/usr/bin/python3 /usr/bin/onboard'
+)
+for p in "${PATTERNS[@]}"; do
+  if [ "${1:-}" = "--dry" ]; then pgrep -af -- "$p" | grep -v pgrep | cut -c1-90
+  else pkill -f -- "$p"; fi
+done
+exit 0

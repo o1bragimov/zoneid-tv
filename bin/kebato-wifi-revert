@@ -1,0 +1,11 @@
+#!/bin/bash
+# iwd -> eski ifupdown+wpa_supplicant (ROOT kerak).
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "sudo bilan ishga tushiring"; exit 1; }
+[ -f /etc/network/interfaces.kebato-bak ] || { echo "Zaxira yo'q"; exit 1; }
+systemctl disable --now iwd.service 2>/dev/null || true
+systemctl mask iwd.service
+cp -a /etc/network/interfaces.kebato-bak /etc/network/interfaces
+systemctl enable --now wpa_supplicant.service 2>/dev/null || true
+ifup wlp2s0 || true
+echo "Eski Wi-Fi sozlamasi tiklandi."

@@ -1,0 +1,25 @@
+#!/bin/bash
+# Wi-Fi: ifupdown+wpa_supplicant -> iwd. ROOT kerak (sudo). Parollarni o'qimaydi.
+# Eski sozlama: /etc/network/interfaces.kebato-bak. Qaytarish: kebato-wifi-revert
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "sudo bilan ishga tushiring"; exit 1; }
+[ -f /etc/network/interfaces.kebato-bak ] || { echo "Zaxira yo'q, to'xtadim"; exit 1; }
+IF=wlp2s0
+ifdown "$IF" 2>/dev/null || true
+# interfaces ichidan $IF bloki (kalitlari bilan) olib tashlanadi
+python3 - "$IF" <<'PY'
+import sys,re
+IF=sys.argv[1]; p='/etc/network/interfaces'
+out=[]; skip=False
+for l in open(p).read().splitlines():
+    if re.match(rf'^\s*(allow-hotplug|auto)\s+{IF}\b', l) or re.match(rf'^\s*iface\s+{IF}\b', l): skip=True; continue
+    if skip and re.match(r'^\s+\S', l): continue
+    skip=False; out.append(l)
+open(p,'w').write('\n'.join(out)+'\n')
+PY
+systemctl disable --now wpa_supplicant.service 2>/dev/null || true
+systemctl unmask iwd.service
+systemctl enable --now iwd.service
+sleep 3
+systemctl is-active iwd
+echo "Tayyor. Endi menyudan (Система -> Wi-Fi) tarmoqni tanlang va parolni kiriting."

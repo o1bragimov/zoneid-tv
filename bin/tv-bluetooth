@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""KEBATO TV: Bluetooth menyusi (pult bilan: strelkalar, OK, Esc/Menu = chiqish).
+Qurilmalar ro'yxati: OK = tanlash (ulash/uzish; yuqoridagi qatorlar: qidirish, yoq/o'chir),
+DEL = qurilmani unutish, ▶ = qayta qidirish. Pultda harf yo'q, shuning uchun hammasi ro'yxatda."""
+import re, subprocess, threading
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import kebato_i18n as I
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk, GLib
+
+MAC = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
+CSS = b"""
+window { background: #101827; }
+label { color: #fff; font-size: 26px; }
+#title { font-size: 34px; font-weight: bold; color: #38BDF8; }
+#status { color: #9CA3AF; font-size: 22px; }
+list { background: transparent; }
+row { padding: 14px 20px; border-radius: 16px; }
+row:selected { background: rgba(56,189,248,0.25); outline: 3px solid #38BDF8; }
+"""
+
+
+def btctl(*args, timeout=25, agent=False):
+    cmd = ["bluetoothctl"] + (["--agent", "NoInputNoOutput"] if agent else []) + list(args)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return re.sub(r"\x1b\[[0-9;]*m", "", r.stdout + r.stderr)
+    except subprocess.TimeoutExpired:
+        return "timeout"
+
+
+def info(mac):
+    t = btctl("info", mac, timeout=8)
+    g = lambda k: (re.search(rf"{k}: (\w+)", t) or [None, "no"])[1]
+    return g("Paired") == "yes", g("Connected") == "yes"
+
+
+class App(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="KEBATO Bluetooth")
+        self.set_default_size(1000, 620)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_decorated(False)
+        self.busy = False
+        prov = Gtk.CssProvider(); prov.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, 800)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.set_border_width(28); self.add(box)
+        self.title = Gtk.Label(label="Bluetooth", xalign=0); self.title.set_name("title"); box.pack_start(self.title, False, False, 0)
+        self.status = Gtk.Label(label="", xalign=0); self.status.set_name("status"); box.pack_start(self.status, False, False, 0)
+        sw = Gtk.ScrolledWindow(); sw.set_vexpand(True); box.pack_start(sw, True, True, 0)
+        self.list = Gtk.ListBox(); sw.add(self.list)
+        hint = Gtk.Label(label=I.t("net_hint"), xalign=0)
+        hint.set_name("status"); box.pack_start(hint, False, False, 0)
+        self.connect("key-press-event", self.on_key)
+        self.connect("destroy", Gtk.main_quit)
+        self.refresh(scan=True)
+
+    def say(self, text):
+        GLib.idle_add(self.status.set_text, text)
+
+    def run_bg(self, fn):
+        if self.busy:
+            return
+        self.busy = True
+        def w():
+            try: fn()
+            finally: self.busy = False
+        threading.Thread(target=w, daemon=True).start()
+
+    def refresh(self, scan=False):
+        def job():
+            powered = "Powered: yes" in btctl("show", timeout=8)
+            if not powered:
+                self.say(I.t("bt_off_msg")); GLib.idle_add(self.fill, [], False); return
+            if scan:
+                self.say(I.t("scanning8"))
+                btctl("--timeout", "8", "scan", "on", timeout=15)
+            devs = []
+            for line in btctl("devices", timeout=8).splitlines():
+                m = re.match(r"Device (\S+) (.*)", line)
+                if m and MAC.match(m.group(1)):
+                    p, c = info(m.group(1))
+                    devs.append((m.group(1), m.group(2), p, c))
+            devs.sort(key=lambda d: (not d[3], not d[2], d[1].lower()))
+            self.say(I.t("found") + str(len(devs)) if devs else I.t("no_devices"))
+            GLib.idle_add(self.fill, devs, True)
+        self.run_bg(job)
+
+    def fill(self, devs, powered):
+        for r in self.list.get_children(): self.list.remove(r)
+        for act_, txt in (("scan", I.t("scan")), ("power", I.t("bt_on") if powered else I.t("bt_off"))):
+            ar = Gtk.ListBoxRow(); ar.action = act_; ar.mac = None; ar.add(Gtk.Label(label=txt, xalign=0)); self.list.add(ar)
+        for mac, name, paired, conn in devs:
+            tag = I.t("conn_tag") if conn else (I.t("paired") if paired else I.t("new"))
+            row = Gtk.ListBoxRow(); row.mac, row.paired, row.conn = mac, paired, conn
+            l = Gtk.Label(label=f"{name}    ({tag})", xalign=0); row.add(l); self.list.add(row)
+        self.list.show_all()
+        i0 = 2 if devs else (1 if not powered else 0)
+        r0 = self.list.get_row_at_index(i0)
+        if r0: self.list.select_row(r0); r0.grab_focus()
+
+    def act(self, row):
+        a = getattr(row, "action", None)
+        if a == "scan": self.refresh(scan=True); return
+        if a == "power": self.toggle_power(); return
+        mac, name = row.mac, row.get_child().get_text().split("    ")[0]
+        def job():
+            if row.conn:
+                self.say(I.t("disconnecting") + " " + name); btctl("disconnect", mac)
+            else:
+                if not row.paired:
+                    self.say(I.t("pairing") + name + "…")
+                    btctl("pairable", "on"); out = btctl("pair", mac, agent=True, timeout=40)
+                    if "Pairing successful" not in out and "AlreadyExists" not in out:
+                        self.say(I.t("pair_fail")); return
+                    btctl("trust", mac)
+                self.say(I.t("connecting") + name + "…"); out = btctl("connect", mac, timeout=30)
+                if "Connection successful" not in out:
+                    self.say(I.t("conn_fail")); return
+            self.say(I.t("done"))
+            GLib.idle_add(self.refresh)
+        self.run_bg(job)
+
+    def toggle_power(self):
+        def job():
+            on = "Powered: yes" in btctl("show", timeout=8)
+            btctl("power", "off" if on else "on"); GLib.idle_add(self.refresh)
+        self.run_bg(job)
+
+    def on_key(self, w, e):
+        k = Gdk.keyval_name(e.keyval)
+        row = self.list.get_selected_row()
+        if k in ("Escape", "Menu", "XF86Back"): Gtk.main_quit()
+        elif k in ("Return", "KP_Enter") and row: self.act(row)
+        elif k in ("s", "S", "XF86AudioPlay"): self.refresh(scan=True)
+        elif k in ("p", "P"):
+            def job():
+                on = "Powered: yes" in btctl("show", timeout=8)
+                btctl("power", "off" if on else "on"); GLib.idle_add(self.refresh)
+            self.run_bg(job)
+        elif k in ("Delete", "BackSpace") and row and getattr(row, "mac", None):
+            def job():
+                self.say(I.t("forgetting")); btctl("remove", row.mac); GLib.idle_add(self.refresh)
+            self.run_bg(job)
+        else: return False
+        return True
+
+
+if __name__ == "__main__":
+    w = App(); w.show_all(); Gtk.main()

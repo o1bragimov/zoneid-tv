@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""ZoneID TV launcher: ikki qatorli setka, soat/sana (uz/ru/en), ob-havo. Pult: strelkalar, OK, Назад.
+Zaxira: ~/.config/kebato-tv/launcher faylida 'flex' yozilsa eski Flex Launcher ishlaydi."""
+import math, os, subprocess, sys, threading, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk, GdkPixbuf, GLib
+import kebato_i18n as I
+import kebato_weather as W
+
+HOME = os.path.expanduser("~")
+B = f"{HOME}/kebato-tv/bin"
+ICONS = f"{HOME}/.config/flex-launcher/icons"
+BG = f"{HOME}/kebato-tv/design/out/background-1080.png"
+
+MENUS = {
+    "main": [
+        ("m_yttv", "youtube-tv", ("run", [f"{B}/youtube-tv"])),
+        ("m_youtube", "youtube", ("run", [f"{B}/tv-browser"])),
+        ("m_movies", "movie", ("run", [f"{B}/tv-browser", "https://uzmovi.com/"])),
+        ("m_sound", "sound", ("run", [f"{B}/tv-sound"])),
+        ("m_system", "system", ("menu", "system")),
+    ],
+    "system": [
+        ("m_wifi", "wifi", ("run", [f"{B}/tv-wifi"])),
+        ("m_bt", "bluetooth", ("run", [f"{B}/tv-bluetooth"])),
+        ("m_sleep", "sleep", ("power", "suspend")),
+        ("m_reboot", "restart", ("power", "reboot")),
+        ("m_settings", "settings", ("run", [f"{B}/tv-settings"])),
+        ("m_about", "info", ("run", [f"{B}/tv-about"])),
+        ("m_shutdown", "power", ("power", "poweroff")),
+    ],
+}
+
+
+class Launcher(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="ZoneID TV")
+        self.lang = I.get_lang()
+        scr = Gdk.Screen.get_default(); self.SW, self.SH = scr.get_width(), scr.get_height()
+        self.menu = "main"; self.idx = 0; self.tiles = []; self.confirm = None; self.confirm_t = 0
+        self.weather = None; self.last_clock = ""
+        self.set_decorated(False); self.fullscreen(); self.set_default_size(self.SW, self.SH)
+        self.add_events(Gdk.EventMask.KEY_PRESS_MASK)
+        self._css()
+        ov = Gtk.Overlay(); self.add(ov)
+        self.bg = Gtk.DrawingArea(); self.bg.connect("draw", self.draw_bg); ov.add(self.bg)
+        # soat / sana / ob-havo (yuqori o'ng)
+        cb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        cb.set_halign(Gtk.Align.END); cb.set_valign(Gtk.Align.START)
+        cb.set_margin_end(int(self.SW * 0.04)); cb.set_margin_top(int(self.SH * 0.03))
+        self.l_time = Gtk.Label(xalign=1); self.l_time.set_name("time")
+        self.l_date = Gtk.Label(xalign=1); self.l_date.set_name("date")
+        self.l_wx = Gtk.Label(xalign=1); self.l_wx.set_name("wx")
+        for w in (self.l_time, self.l_date, self.l_wx): cb.pack_start(w, False, False, 0)
+        ov.add_overlay(cb)
+        # setka (markaz)
+        self.grid_box = Gtk.Box(); self.grid_box.set_halign(Gtk.Align.CENTER); self.grid_box.set_valign(Gtk.Align.CENTER)
+        self.grid_box.set_margin_top(int(self.SH * 0.08)); ov.add_overlay(self.grid_box)
+        # xabar (pastki)
+        self.msg = Gtk.Label(); self.msg.set_name("msg"); self.msg.set_halign(Gtk.Align.CENTER); self.msg.set_valign(Gtk.Align.END)
+        self.msg.set_margin_bottom(int(self.SH * 0.06)); ov.add_overlay(self.msg)
+        self.connect("key-press-event", self.on_key); self.connect("destroy", Gtk.main_quit)
+        self.build_menu("main"); self.tick(); GLib.timeout_add(1000, self.tick)
+        threading.Thread(target=self.fetch_weather, daemon=True).start()
+        GLib.timeout_add_seconds(1200, lambda: (threading.Thread(target=self.fetch_weather, daemon=True).start(), True)[1])
+
+    # ---- ko'rinish ----
+    def _css(self):
+        H = self.SH
+        css = f"""
+        #time {{ color:#fff; font-size:{int(H*0.085)}px; font-weight:bold; }}
+        #date {{ color:#E5E7EB; font-size:{int(H*0.032)}px; }}
+        #wx {{ color:#38BDF8; font-size:{int(H*0.03)}px; }}
+        #msg {{ color:#FBBF24; font-size:{int(H*0.032)}px; font-weight:bold; }}
+        .tile {{ padding:{int(H*0.022)}px {int(H*0.03)}px {int(H*0.03)}px {int(H*0.03)}px; border-radius:{int(H*0.03)}px; border:3px solid transparent; }}
+        .tile.sel {{ background:rgba(56,189,248,0.20); border-color:#38BDF8; }}
+        .tlabel {{ color:#fff; font-size:{int(H*0.029)}px; }}
+        """
+        p = Gtk.CssProvider(); p.load_from_data(css.encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), p, 800)
+
+    def draw_bg(self, w, cr):
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file(BG)
+            s = max(self.SW / pb.get_width(), self.SH / pb.get_height())
+            pb = pb.scale_simple(int(pb.get_width() * s), int(pb.get_height() * s), GdkPixbuf.InterpType.BILINEAR)
+            Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0); cr.paint()
+        except Exception:
+            cr.set_source_rgb(0.063, 0.094, 0.153); cr.paint()
+
+    def build_menu(self, name):
+        self.menu = name; self.idx = 0; self.confirm = None; self.msg.set_text("")
+        for c in self.grid_box.get_children(): self.grid_box.remove(c)
+        items = MENUS[name]; n = len(items); cols = n if n <= 3 else math.ceil(n / 2); self.cols = cols
+        grid = Gtk.Grid(); grid.set_row_spacing(int(self.SH * 0.03)); grid.set_column_spacing(int(self.SW * 0.025))
+        grid.set_column_homogeneous(True); self.grid_box.pack_start(grid, False, False, 0)
+        isz = int(self.SH * (0.19 if n <= 5 else 0.17)); self.tiles = []
+        for i, (key, icon, act) in enumerate(items):
+            eb = Gtk.EventBox(); eb.get_style_context().add_class("tile")
+            vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(self.SH * 0.012)); eb.add(vb)
+            path = f"{ICONS}/{icon}.svg"
+            if os.path.exists(path):
+                vb.pack_start(Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(path, isz, isz)), False, False, 0)
+            lab = Gtk.Label(label=I.t(key, self.lang)); lab.get_style_context().add_class("tlabel"); lab.set_max_width_chars=16
+            lab.set_line_wrap(True); lab.set_justify(Gtk.Justification.CENTER); vb.pack_start(lab, False, False, 0)
+            eb.connect("enter-notify-event", lambda w, e, i=i: self.select(i))
+            eb.connect("button-press-event", lambda w, e, i=i: (self.select(i), self.activate()))
+            grid.attach(eb, i % cols, i // cols, 1, 1); self.tiles.append((eb, lab, key))
+        self.grid_box.show_all(); self.select(0)
+
+    def select(self, i):
+        self.idx = i
+        for j, (eb, _, _) in enumerate(self.tiles):
+            ctx = eb.get_style_context(); (ctx.add_class if j == i else ctx.remove_class)("sel")
+        if self.confirm is not None and self.confirm != i: self.confirm = None; self.msg.set_text("")
+
+    # ---- soat va ob-havo ----
+    def tick(self):
+        t = time.localtime()
+        s = time.strftime("%H:%M", t)
+        L = self.lang
+        date = f"{I.S['wd'][L][t.tm_wday]}, " + (f"{t.tm_mday}-{I.S['mo'][L][t.tm_mon-1]}" if L == "uz" else
+                f"{t.tm_mday} {I.S['mo'][L][t.tm_mon-1]}" if L == "ru" else f"{I.S['mo'][L][t.tm_mon-1]} {t.tm_mday}")
+        key = s + date
+        if key != self.last_clock:
+            self.l_time.set_text(s); self.l_date.set_text(date); self.last_clock = key
+        if self.confirm is not None and time.time() - self.confirm_t > 5: self.confirm = None; self.msg.set_text("")
+        return True
+
+    def fetch_weather(self):
+        w = W.get_weather(max_age=1200)
+        GLib.idle_add(self.show_weather, w)
+
+    def show_weather(self, w):
+        if not w: self.l_wx.set_text(I.t("w_none", self.lang)); return
+        g, ck = W.condition(w["code"]); L = self.lang
+        t = round(w["temp"]); sign = "+" if t > 0 else ""
+        self.l_wx.set_text(f"{g} {sign}{t}°   {w.get('city','')}   {I.t(ck, L)} · {I.t('w_wind', L)} {round(w['wind'])} {I.t('w_ms', L)}")
+
+    # ---- boshqaruv ----
+    def on_key(self, w, e):
+        k = Gdk.keyval_name(e.keyval); n = len(self.tiles); c = self.cols
+        if k == "Right": self.select((self.idx + 1) % n)
+        elif k == "Left": self.select((self.idx - 1) % n)
+        elif k == "Down": self.select(self.idx + c if self.idx + c < n else self.idx % c)
+        elif k == "Up":
+            j = self.idx - c
+            if j < 0:
+                j = self.idx + c * ((n - 1 - self.idx) // c)
+            self.select(j)
+        elif k in ("Return", "KP_Enter"): self.activate()
+        elif k in ("Escape", "BackSpace", "XF86Back", "Menu") and self.menu != "main": self.build_menu("main")
+        else: return False
+        return True
+
+    def activate(self):
+        key, icon, act = MENUS[self.menu][self.idx]; kind, arg = act
+        if kind == "menu": self.build_menu(arg)
+        elif kind == "run":
+            subprocess.Popen([f"{B}/tv-run"] + arg, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            GLib.timeout_add(350, Gtk.main_quit)
+        elif kind == "power":
+            if arg == "suspend": subprocess.Popen(["systemctl", "suspend"]); return
+            if self.confirm == self.idx and time.time() - self.confirm_t < 5:
+                subprocess.Popen(["systemctl", arg]); self.msg.set_text("…")
+            else:
+                self.confirm = self.idx; self.confirm_t = time.time(); self.msg.set_text(I.t("confirm", self.lang))
+
+
+if __name__ == "__main__":
+    w = Launcher(); w.show_all(); w.present(); Gtk.main()

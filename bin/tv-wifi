@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""KEBATO TV: Wi-Fi menyusi (iwd). Pult: strelkalar, OK = ulash/uzish,
+S = qayta qidirish, F = tarmoqni unutish, Esc/Menu/Назад = chiqish.
+Parol kiritishda virtual klaviatura o'zi ochiladi. Parol hech qaerga yozilmaydi (iwd o'zi saqlaydi)."""
+import os, re, subprocess, threading
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import kebato_i18n as I
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk, GLib
+
+KB = os.path.expanduser("~/kebato-tv/bin/tv-keyboard")
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+CSS = b"""
+window { background: #101827; }
+label { color: #fff; font-size: 26px; }
+#title { font-size: 34px; font-weight: bold; color: #38BDF8; }
+#status { color: #9CA3AF; font-size: 22px; }
+list { background: transparent; }
+row { padding: 14px 20px; border-radius: 16px; }
+row:selected { background: rgba(56,189,248,0.25); outline: 3px solid #38BDF8; }
+entry { font-size: 30px; padding: 12px; }
+"""
+
+
+def iw(*args, timeout=25):
+    try:
+        r = subprocess.run(["iwctl"] + list(args), capture_output=True, text=True, timeout=timeout)
+        return ANSI.sub("", r.stdout + r.stderr)
+    except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+        return f"xato: {e}"
+
+
+def find_device():
+    t = iw("device", "list")
+    m = re.search(r"^\s*(wl\S+)", t, re.M)
+    return m.group(1) if m else None
+
+
+def parse_networks(text):
+    nets = []
+    for line in text.splitlines():
+        m = re.match(r"^\s*(>)?\s*(\S.*?)\s{2,}(open|psk|8021x)\s+(\*+)", line)
+        if m:
+            nets.append((m.group(2), m.group(3), len(m.group(4)), bool(m.group(1))))
+    return nets
+
+
+class App(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="KEBATO Wi-Fi")
+        self.set_default_size(1000, 620)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_decorated(False)
+        self.busy = False
+        self.dev = find_device()
+        prov = Gtk.CssProvider(); prov.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, 800)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.set_border_width(28); self.add(box)
+        t = Gtk.Label(label="Wi-Fi", xalign=0); t.set_name("title"); box.pack_start(t, False, False, 0)
+        self.status = Gtk.Label(label="", xalign=0); self.status.set_name("status"); box.pack_start(self.status, False, False, 0)
+        sw = Gtk.ScrolledWindow(); sw.set_vexpand(True); box.pack_start(sw, True, True, 0)
+        self.list = Gtk.ListBox(); sw.add(self.list)
+        h = Gtk.Label(label=I.t("net_hint"), xalign=0)
+        h.set_name("status"); box.pack_start(h, False, False, 0)
+        self.connect("key-press-event", self.on_key)
+        self.connect("destroy", self.quit)
+        self.refresh(scan=True)
+
+    def quit(self, *a):
+        subprocess.run([KB, "off"]); Gtk.main_quit()
+
+    def say(self, text):
+        GLib.idle_add(self.status.set_text, text)
+
+    def run_bg(self, fn):
+        if self.busy: return
+        self.busy = True
+        def w():
+            try: fn()
+            finally: self.busy = False
+        threading.Thread(target=w, daemon=True).start()
+
+    def refresh(self, scan=False):
+        def job():
+            if not self.dev:
+                self.say(I.t("no_dev")); return
+            if scan:
+                self.say(I.t("scanning")); iw("station", self.dev, "scan");
+                import time; time.sleep(4)
+            nets = parse_networks(iw("station", self.dev, "get-networks"))
+            st = iw("station", self.dev, "show")
+            cur = re.search(r"Connected network\s+(.+)", st)
+            self.say(I.t("connected_to") + cur.group(1).strip() if cur else I.t("not_connected"))
+            GLib.idle_add(self.fill, nets)
+        self.run_bg(job)
+
+    def fill(self, nets):
+        for r in self.list.get_children(): self.list.remove(r)
+        top = Gtk.ListBoxRow(); top.action = "scan"; top.ssid = None
+        top.add(Gtk.Label(label=I.t("scan"), xalign=0)); self.list.add(top)
+        for name, sec, sig, conn in nets:
+            row = Gtk.ListBoxRow(); row.ssid, row.sec, row.conn = name, sec, conn
+            bars = "▂▄▆█"[:max(1, min(sig, 4))]
+            lock = "" if sec == "open" else I.t("secured")
+            lab = Gtk.Label(label=f"{'● ' if conn else ''}{name}    {lock}{bars}", xalign=0)
+            row.add(lab); self.list.add(row)
+        if not nets: self.status.set_text(I.t("no_net"))
+        self.list.show_all()
+        r = self.list.get_row_at_index(1 if nets else 0)
+        if r: self.list.select_row(r); r.grab_focus()
+
+    def ask_password(self, ssid):
+        ev = threading.Event(); res = {}
+        def dlg():
+            d = Gtk.Dialog(title="Wi-Fi", transient_for=self, modal=True)
+            d.set_decorated(False); d.set_default_size(1000, 230); d.move(183, 50)
+            a = d.get_content_area(); a.set_border_width(24); a.set_spacing(12)
+            a.pack_start(Gtk.Label(label=I.t("pw_for") + ssid, xalign=0), False, False, 0)
+            e = Gtk.Entry(); e.set_visibility(False); e.set_activates_default(True); a.pack_start(e, False, False, 0)
+            d.add_button(I.t("cancel"), Gtk.ResponseType.CANCEL); d.add_button(I.t("connect"), Gtk.ResponseType.OK)
+            d.set_default_response(Gtk.ResponseType.OK)
+            d.show_all(); e.grab_focus()
+            subprocess.Popen([KB, "on"])
+            r = d.run(); res["pw"] = e.get_text() if r == Gtk.ResponseType.OK else None
+            d.destroy(); subprocess.run([KB, "off"]); ev.set()
+        GLib.idle_add(dlg); ev.wait(); return res["pw"]
+
+    def act(self, row):
+        if getattr(row, "action", None) == "scan":
+            self.refresh(scan=True); return
+        ssid, sec, conn = row.ssid, row.sec, row.conn
+        def job():
+            if conn:
+                self.say(I.t("disconnecting")); iw("station", self.dev, "disconnect")
+            else:
+                known = ssid in iw("known-networks", "list")
+                args = ["station", self.dev, "connect", ssid]
+                if sec != "open" and not known:
+                    pw = self.ask_password(ssid)
+                    if not pw: self.say(I.t("cancelled")); return
+                    args = [f"--passphrase={pw}"] + args
+                self.say(I.t("connecting") + ssid + "…")
+                out = iw(*args, timeout=40)
+                if re.search(r"fail|xato|not|invalid|error", out, re.I): self.say(I.t("failed")); return
+            self.say(I.t("done")); GLib.idle_add(self.refresh)
+        self.run_bg(job)
+
+    def on_key(self, w, e):
+        k = Gdk.keyval_name(e.keyval); row = self.list.get_selected_row()
+        if self.busy and k not in ("Escape", "Menu", "XF86Back"): return True
+        if k in ("Escape", "Menu", "XF86Back"): self.quit()
+        elif k in ("Return", "KP_Enter") and row: self.act(row)
+        elif k in ("s", "S", "XF86AudioPlay"): self.refresh(scan=True)
+        elif k in ("f", "F", "BackSpace", "Delete") and row and getattr(row, "ssid", None):
+            def job():
+                self.say(I.t("forgetting")); iw("known-networks", row.ssid, "forget"); GLib.idle_add(self.refresh)
+            self.run_bg(job)
+        else: return False
+        return True
+
+
+if __name__ == "__main__":
+    w = App(); w.show_all(); Gtk.main()

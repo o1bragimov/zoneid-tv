@@ -1,0 +1,28 @@
+#!/bin/bash
+# YouTube TV interfeysi: alohida Chromium profili, TV brauzer identifikatori.
+# Qo'shimcha argumentlar Chromium'ga uzatiladi.
+UA='Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) 76.0.3809.146/6.0 TV Safari/537.36'
+LG=$(cat "$HOME/.config/kebato-tv/lang" 2>/dev/null)
+case "$LG" in
+  uz) CL=uz;    AL=uz,ru,en;  HL=uz; GL=UZ ;;
+  en) CL=en-US; AL=en-US,en;  HL=en; GL=US ;;
+  *)  CL=ru;    AL=ru-RU,ru;  HL=ru; GL=RU ;;
+esac
+exec chromium \
+  --user-data-dir="$HOME/.config/kebato-tv/youtube-profile" \
+  --user-agent="$UA" \
+  --load-extension="$HOME/kebato-tv/youtube-ext" \
+  --no-first-run \
+  --lang=$CL \
+  --accept-lang=$AL \
+  --autoplay-policy=no-user-gesture-required \
+  --disk-cache-size=209715200 \
+  --disable-background-networking \
+  --disable-component-update \
+  --disable-sync \
+  --disable-breakpad \
+  --disable-extensions-except="$HOME/kebato-tv/youtube-ext" \
+  --renderer-process-limit=2 \
+  --disable-features=Translate,OptimizationHints,OptimizationGuideModelDownloading,MediaRouter,AutofillServerCommunication,PrivacySandboxSettings4 \
+  --disable-background-timer-throttling \
+  --app="https://www.youtube.com/tv?hl=$HL&gl=$GL" "$@"

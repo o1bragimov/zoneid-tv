@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""ZoneID TV: Sozlamalar. Til (butun tizim), kursor o'lchami, ob-havo joylashuvi.
+Pult: ▲▼ qator, ◀▶ qiymatni o'zgartirish, OK tanlash, Назад/Menu chiqish."""
+import os, subprocess, sys, threading
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk, GLib
+import kebato_i18n as I
+import kebato_weather as W
+
+HOME = os.path.expanduser("~")
+CUR_FILE = f"{HOME}/.config/kebato-tv/cursor-size"
+SIZES = [(32, "s_small"), (48, "s_medium"), (64, "s_large"), (96, "s_xlarge")]
+KB = f"{HOME}/kebato-tv/bin/tv-keyboard"
+CSS = b"""
+window, dialog { background: #101827; }
+label { color: #fff; font-size: 28px; }
+#title { font-size: 36px; font-weight: bold; color: #38BDF8; }
+#dim { color: #9CA3AF; font-size: 21px; }
+#val { color: #38BDF8; font-weight: bold; }
+list { background: transparent; }
+row { padding: 16px 22px; border-radius: 16px; }
+row:selected { background: rgba(56,189,248,0.25); outline: 3px solid #38BDF8; }
+entry { font-size: 30px; padding: 10px; }
+"""
+
+
+def cursor_size():
+    try:
+        return int(open(CUR_FILE).read().strip())
+    except (OSError, ValueError):
+        return 64
+
+
+def apply_cursor(sz):
+    os.makedirs(os.path.dirname(CUR_FILE), exist_ok=True); open(CUR_FILE, "w").write(str(sz))
+    txt = f"! ZoneID TV: katta kursor\nXcursor.theme: Adwaita\nXcursor.size: {sz}\n"
+    open(f"{HOME}/.Xresources", "w").write(txt)
+    try:
+        subprocess.run(["xrdb", "-merge"], input=txt.encode(), timeout=5)
+    except Exception:
+        pass
+
+
+class App(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="ZoneID Settings")
+        self.lang = I.get_lang(); self.note = ""
+        self.set_default_size(1000, 520); self.set_position(Gtk.WindowPosition.CENTER); self.set_decorated(False)
+        p = Gtk.CssProvider(); p.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), p, 800)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14); box.set_border_width(30); self.add(box)
+        self.title = Gtk.Label(xalign=0); self.title.set_name("title"); box.pack_start(self.title, False, False, 0)
+        self.list = Gtk.ListBox(); box.pack_start(self.list, False, False, 0)
+        self.status = Gtk.Label(xalign=0); self.status.set_name("dim"); self.status.set_line_wrap(True); box.pack_start(self.status, False, False, 0)
+        self.hint = Gtk.Label(xalign=0); self.hint.set_name("dim"); box.pack_end(self.hint, False, False, 0)
+        self.connect("key-press-event", self.on_key); self.connect("destroy", self.quit)
+        self.build(0)
+
+    def quit(self, *a):
+        subprocess.run([KB, "off"]); Gtk.main_quit()
+
+    def loc_text(self):
+        c = W._read(W.CONF) or {}
+        if c.get("lat") is None: return I.t("s_auto", self.lang)
+        mode = I.t("s_manual" if c.get("mode") == "manual" else "s_auto", self.lang)
+        return f"{mode} · {c.get('city', '')}"
+
+    def build(self, sel):
+        L = self.lang
+        self.title.set_text(I.t("s_title", L)); self.hint.set_text(I.t("s_hint", L)); self.status.set_text(self.note)
+        for r in self.list.get_children(): self.list.remove(r)
+        cs = cursor_size(); cs_lab = next((I.t(k, L) for v, k in SIZES if v == cs), str(cs))
+        for key, name, val in (("lang", "s_lang", f"◀  {I.NAMES[L]}  ▶"), ("cursor", "s_cursor", f"◀  {cs_lab} ({cs})  ▶"), ("loc", "s_loc", self.loc_text())):
+            row = Gtk.ListBoxRow(); row.key = key
+            hb = Gtk.Box(spacing=24); a = Gtk.Label(label=I.t(name, L), xalign=0); b = Gtk.Label(label=val, xalign=1); b.set_name("val")
+            hb.pack_start(a, True, True, 0); hb.pack_end(b, False, False, 0); row.add(hb); self.list.add(row)
+        self.list.show_all(); r = self.list.get_row_at_index(sel); self.list.select_row(r); r.grab_focus()
+
+    def step(self, row, d):
+        i = row.get_index()
+        if row.key == "lang":
+            I.set_lang(I.LANGS[(I.LANGS.index(self.lang) + d) % len(I.LANGS)]); self.lang = I.get_lang(); self.note = ""
+        elif row.key == "cursor":
+            cs = cursor_size(); idx = next((j for j, (v, _) in enumerate(SIZES) if v == cs), 2)
+            apply_cursor(SIZES[(idx + d) % len(SIZES)][0]); self.note = I.t("s_restart", self.lang)
+        else: return
+        self.build(i)
+
+    def on_key(self, w, e):
+        k = Gdk.keyval_name(e.keyval); row = self.list.get_selected_row()
+        if k in ("Escape", "BackSpace", "XF86Back", "Menu"): self.quit()
+        elif row and k == "Left": self.step(row, -1)
+        elif row and k == "Right": self.step(row, 1)
+        elif row and k in ("Return", "KP_Enter"):
+            if row.key == "loc": self.choose_location()
+            else: self.step(row, 1)
+        else: return False
+        return True
+
+    # ---- joylashuv tanlash ----
+    def choose_location(self):
+        L = self.lang
+        d = Gtk.Dialog(title="loc", transient_for=self, modal=True); d.set_decorated(False); d.set_default_size(1000, 460); d.move(183, 40)
+        a = d.get_content_area(); a.set_border_width(24); a.set_spacing(10)
+        st = Gtk.Label(label=I.t("s_search", L), xalign=0); st.set_name("dim"); a.pack_start(st, False, False, 0)
+        ent = Gtk.Entry(); a.pack_start(ent, False, False, 0)
+        lst = Gtk.ListBox(); a.pack_start(lst, True, True, 0)
+        results = []
+
+        def fill(items):
+            for r in lst.get_children(): lst.remove(r)
+            rows = [("auto", None, "⌖  " + I.t("s_auto", L))] + [("res", it, f"{it['city']}, {it['admin'] + ', ' if it['admin'] else ''}{it['country']}") for it in items]
+            for kind, it, txt in rows:
+                r = Gtk.ListBoxRow(); r.kind, r.item = kind, it; r.add(Gtk.Label(label=txt, xalign=0)); lst.add(r)
+            lst.show_all()
+
+        def focus_row(i):
+            r = lst.get_row_at_index(i)
+            if r: lst.select_row(r); r.grab_focus()
+
+        def do_search(*_):
+            q = ent.get_text().strip()
+            if not q: return
+            st.set_text(I.t("s_detect", L))
+            def job():
+                res = W.search_city(q, L)
+                GLib.idle_add(lambda: (fill(res), st.set_text(I.t("s_found", L) if not res else I.t("s_search", L)), focus_row(1 if res else 0)))
+            threading.Thread(target=job, daemon=True).start()
+
+        def pick(lb, row):
+            if row.kind == "auto":
+                st.set_text(I.t("s_detect", L))
+                threading.Thread(target=lambda: (W.set_auto(), W.get_weather(max_age=0), GLib.idle_add(d.response, Gtk.ResponseType.OK)), daemon=True).start()
+            else:
+                it = row.item; W.set_manual(it["lat"], it["lon"], it["city"], it["country"]); W.get_weather(max_age=0); d.response(Gtk.ResponseType.OK)
+
+        ent.connect("activate", do_search); lst.connect("row-activated", pick)
+        d.connect("key-press-event", lambda w, e: (d.response(Gtk.ResponseType.CANCEL), True)[1] if Gdk.keyval_name(e.keyval) in ("Escape", "XF86Back") else False)
+        ent.connect("key-press-event", lambda w, e: (focus_row(1 if len(lst.get_children()) > 1 else 0), True)[1] if Gdk.keyval_name(e.keyval) == "Down" and lst.get_children() else False)
+        fill([]); d.show_all(); ent.grab_focus(); subprocess.Popen([KB, "on"])
+        d.run(); d.destroy(); subprocess.run([KB, "off"]); self.note = ""; self.build(2)
+
+
+if __name__ == "__main__":
+    App().show_all(); Gtk.main()

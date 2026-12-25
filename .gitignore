@@ -1,0 +1,6 @@
+*.tar.zst
+*.tar.gz
+*.iso
+location.json
+*.pyc
+__pycache__/
